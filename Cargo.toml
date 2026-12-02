@@ -1,0 +1,27 @@
+[package]
+name = "modular_organizer_studio"
+version = "0.1.0"
+edition = "2024"
+description = "Parametryczny generator modułowych organizerów pod druk FDM 3D"
+
+[dependencies]
+eframe = { version = "0.38.0", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+rfd = "0.18.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
