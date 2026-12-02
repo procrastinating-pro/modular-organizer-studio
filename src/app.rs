@@ -93,6 +93,11 @@ impl StudioApp {
 
 
 
+
+
+
+
+
     fn rebuild_if_needed(&mut self) {
         if self.project == self.built_for {
             return;
@@ -156,9 +161,9 @@ impl StudioApp {
             lines.push(([a[0], a[1], 0.02], [b[0], b[1], 0.02], edge));
         }
         let o = [-hx, -hy, 0.05];
-        lines.push((o, [o[0] + 25.0, o[1], o[2]], [0.94, 0.3, 0.25]));
-        lines.push((o, [o[0], o[1] + 25.0, o[2]], [0.36, 0.84, 0.36]));
-        lines.push((o, [o[0], o[1], o[2] + 25.0], [0.31, 0.6, 0.95]));
+        lines.push((o, [o[0] + 25.0, o[1], o[2]], axis_rgb(AXIS_X)));
+        lines.push((o, [o[0], o[1] + 25.0, o[2]], axis_rgb(AXIS_Y)));
+        lines.push((o, [o[0], o[1], o[2] + 25.0], axis_rgb(AXIS_Z)));
         if let Some(v) = &self.viewport {
             v.lock().unwrap().set_lines(&lines);
         }
@@ -200,6 +205,12 @@ impl StudioApp {
     fn summary(&self) -> Vec<String> {
         let s = self.built.size;
         let dims = format!("{:.1} x {:.1} x {:.1}", s[0], s[1], s[2]);
+        let pojemnosc = self
+            .built
+            .bin
+            .as_ref()
+            .map(|m| format!("{:.0}", m.cavity_ml))
+            .unwrap_or_else(|| "-".into());
         let (modul, moduly, komory, komora) = match self.project.module {
             ModuleKind::Bin => {
                 let b = &self.project.bin;
@@ -235,10 +246,12 @@ impl StudioApp {
         };
         vec![
             modul.into(),
+            format!("{:.1}", self.project.system.pitch),
             dims,
             moduly,
             komory,
             komora,
+            pojemnosc,
             format!("{:.2}", self.built.corner_radius),
             format!("{:.1}", self.est.mass_g),
             fmt_time(self.est.time_s),
@@ -364,7 +377,9 @@ impl StudioApp {
         let mut delete: Option<u32> = None;
         egui::Window::new(RichText::new("BAZA PROJEKTÓW").font(mono(13.0)).color(AMBER))
             .open(&mut open)
-            .default_size([900.0, 420.0])
+            .default_size([980.0, 420.0])
+            .pivot(Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
             .collapsible(false)
             .show(ctx, |ui| {
                 ui.label(dim(db::path().display().to_string()));
@@ -376,8 +391,8 @@ impl StudioApp {
                     ui.label(dim("BAZA PUSTA — UŻYJ „ZAPISZ”, ABY DODAĆ PROJEKT."));
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    egui::Grid::new("db").num_columns(9).striped(true).spacing([14.0, 6.0]).show(ui, |ui| {
-                        for h in ["#", "NAZWA", "TYP", "WYMIARY [mm]", "MODUŁY", "KOMORY", "MASA", "ZAPISANO (UTC)", ""] {
+                    egui::Grid::new("db").num_columns(10).striped(true).spacing([14.0, 6.0]).show(ui, |ui| {
+                        for h in ["#", "NAZWA", "TYP", "RASTER", "WYMIARY [mm]", "MODUŁY", "KOMORY", "MASA", "ZAPISANO (UTC)", ""] {
                             ui.label(dim(h));
                         }
                         ui.label("");
@@ -386,13 +401,30 @@ impl StudioApp {
                             ui.label(value(r.id.to_string()));
                             ui.label(RichText::new(&r.name).font(mono(13.0)).color(AMBER).strong())
                                 .on_hover_text(format!(
-                                    "Komora: {}\nZaokrąglenie: {} mm\nCzas druku: {}\nMateriał: {}",
+                                    "Komora: {}\nPojemność: {} ml\nZaokrąglenie: {} mm\nCzas druku: {}\nMateriał: {}",
                                     r.summary("komora_mm"),
+                                    r.summary("pojemnosc_ml"),
                                     r.summary("zaokraglenie_mm"),
                                     r.summary("czas_druku"),
                                     r.summary("material")
                                 ));
                             ui.label(value(r.summary("modul")));
+                            // Z parametrów — działa też dla zapisów sprzed kolumny raster_mm.
+                            let pitch = r.project.system.pitch;
+                            let same = (pitch - self.project.system.pitch).abs() < 0.01;
+                            ui.label(
+                                RichText::new(format!("{pitch:.1}"))
+                                    .font(mono(13.0))
+                                    .color(if same { TEXT } else { WARN }),
+                            )
+                            .on_hover_text(if same {
+                                "Ten sam raster co bieżący projekt — elementy do siebie pasują".to_owned()
+                            } else {
+                                format!(
+                                    "Inny raster niż bieżący projekt ({:.1} mm) — elementy nie będą do siebie pasować",
+                                    self.project.system.pitch
+                                )
+                            });
                             ui.label(value(r.summary("wymiary_mm")));
                             ui.label(value(r.summary("moduly")));
                             ui.label(value(r.summary("komory")));
@@ -525,7 +557,7 @@ impl StudioApp {
                         grid(ui, "bin_geo", |ui| {
                             row_u32(ui, "MODUŁY X", "Szerokość w modułach siatki", &mut b.units_x, 1..=8);
                             row_u32(ui, "MODUŁY Y", "Głębokość w modułach siatki", &mut b.units_y, 1..=8);
-                            row_u32(ui, "WYSOKOŚĆ [U]", "Wysokość w modułach wysokości", &mut b.height_units, 1..=20);
+                            row_u32(ui, "WYSOKOŚĆ Z [U]", "Wysokość w modułach wysokości", &mut b.height_units, 1..=20);
                             row_f32(ui, "ŚCIANKA", "Grubość ścianki zewnętrznej", &mut b.wall, 0.4..=5.0, 0.01, " mm", 2);
                             row_f32(ui, "DNO", "Grubość dna nad stopką", &mut b.floor, 0.2..=6.0, 0.01, " mm", 2);
                         });
@@ -536,7 +568,7 @@ impl StudioApp {
                             row_u32(ui, "KOMORY Y", "Liczba komór wzdłuż Y", &mut b.compartments_y, 1..=12);
                             row_f32(ui, "GRUBOŚĆ", "Grubość przegródki", &mut b.divider, 0.4..=4.0, 0.01, " mm", 2);
                             let mut pct = b.divider_height * 100.0;
-                            ui.label(dim("WYSOKOŚĆ")).on_hover_text("Niższe przegródki ułatwiają wyjmowanie drobiazgów");
+                            ui.label(axis_label("WYSOKOŚĆ Z")).on_hover_text("Niższe przegródki ułatwiają wyjmowanie drobiazgów");
                             if ui.add(egui::Slider::new(&mut pct, 20.0..=100.0).suffix(" %").step_by(5.0)).changed() {
                                 b.divider_height = pct / 100.0;
                             }
@@ -549,7 +581,7 @@ impl StudioApp {
                         if b.stacking_lip && b.units_x * b.units_y > 1 {
                             ui.add_space(4.0);
                             ui.label(RichText::new(format!(
-                                "Na wardze stoi pojemnik {0}×{1} lub kilka mniejszych w jednym\nrzędzie. Dowolny układ (np. 4× 1×1): połóż\nPOKRYWĘ-SIATKĘ {0}×{1} (moduł 03).",
+                                "Na wardze stoi pojemnik {0}×{1} lub kilka mniejszych w jednym rzędzie. Dowolny układ (np. 4× 1×1): połóż POKRYWĘ-SIATKĘ {0}×{1} (moduł 03).",
                                 b.units_x, b.units_y
                             )).font(mono(10.5)).color(CYAN));
                         }
@@ -677,8 +709,8 @@ impl StudioApp {
             let s = self.built.size;
             section(ui, "R1", "RAPORT PRODUKCYJNY", |ui| {
                 ui.horizontal(|ui| {
-                    big_stat(ui, "MASA", &format!("{:.1}", e.mass_g), "g", AMBER);
-                    big_stat(ui, "CZAS ~", &fmt_time(e.time_s), "", CYAN);
+                    big_stat_parts(ui, "MASA", &[(&format!("{:.1}", e.mass_g), AMBER)], "g");
+                    big_stat_parts(ui, "CZAS ~", &[(&fmt_time(e.time_s), CYAN)], "");
                 });
                 ui.add_space(6.0);
                 egui::Grid::new("stats").num_columns(2).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
@@ -687,7 +719,6 @@ impl StudioApp {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(value(v)));
                         ui.end_row();
                     };
-                    row("WYMIARY", format!("{:.1}×{:.1}×{:.1}", s[0], s[1], s[2]));
                     row("OBJĘTOŚĆ", format!("{:.2} cm³", e.volume_cm3));
                     row("FILAMENT", format!("{:.2} m", e.filament_m));
                     row("KOSZT", format!("{:.2} zł", e.cost));
@@ -699,6 +730,143 @@ impl StudioApp {
                 ui.add_space(4.0);
                 ui.label(dim("Szacunek dla wydruku pełnego (cienkie\nścianki = same obrysy)."));
             });
+
+            section(ui, "Z1", "WYMIARY ZEWNĘTRZNE", |ui| {
+                let (a, b, c) = (format!("{:.1}", s[0]), format!("{:.1}", s[1]), format!("{:.1}", s[2]));
+                ui.horizontal_wrapped(|ui| {
+                    big_stat_parts(ui, "OBRYS X × Y", &[(&a, AXIS_X), ("×", TEXT_DIM), (&b, AXIS_Y)], "mm");
+                    big_stat_parts(ui, "WYSOKOŚĆ Z", &[(&c, AXIS_Z)], "mm");
+                });
+                ui.add_space(6.0);
+                let f = mono(13.0);
+                let pr = &self.project.printer;
+                egui::Grid::new("outer").num_columns(2).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
+                    let mut row = |k: &str, v: egui::text::LayoutJob, hint: &str| {
+                        ui.label(axis_label(k)).on_hover_text(hint);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(v));
+                        ui.end_row();
+                    };
+                    let (ux, uy, uz) = match self.project.module {
+                        ModuleKind::Bin => {
+                            let b = &self.project.bin;
+                            (b.units_x, b.units_y, Some(b.height_units))
+                        }
+                        ModuleKind::Baseplate => (self.project.baseplate.units_x, self.project.baseplate.units_y, None),
+                        ModuleKind::Lid => (self.project.lid.units_x, self.project.lid.units_y, None),
+                    };
+                    let (tx, ty) = (ux.to_string(), uy.to_string());
+                    let tz = uz.map(|z| format!("{z}U")).unwrap_or_default();
+                    let mut parts: Vec<(&str, Color32)> = vec![(&tx, AXIS_X), (" × ", TEXT_DIM), (&ty, AXIS_Y)];
+                    if uz.is_some() {
+                        parts.extend([(" × ", TEXT_DIM), (tz.as_str(), AXIS_Z)]);
+                    }
+                    row(
+                        "MODUŁY X × Y",
+                        parts_job(&parts, f.clone()),
+                        &format!("Raster {:.1} mm, moduł wysokości {:.1} mm", self.project.system.pitch, self.project.system.height_unit),
+                    );
+                    if let Some(m) = &self.built.bin {
+                        let body = m.floor_z + m.inner_depth;
+                        let lip = s[2] - body;
+                        let bt = format!("{body:.1}");
+                        row("KORPUS Z", parts_job(&[(&bt, AXIS_Z)], f.clone()), "Wysokość od spodu stopki do górnej krawędzi ścianki");
+                        if lip > 0.01 {
+                            let lt = format!("+{lip:.1}");
+                            row(
+                                "WARGA Z",
+                                parts_job(&[(&lt, AXIS_Z)], f.clone()),
+                                "Ile warga wystaje ponad ściankę; tyle wchodzi w nią stopka pojemnika wyżej",
+                            );
+                        }
+                        if lip > 0.01 {
+                            // Stopka wyższego pojemnika chowa się w wardze niższego.
+                            let pitch = body + lip - self.project.system.foot_height.max(self.project.printer.layer_height);
+                            let st = format!("{pitch:.1}");
+                            row(
+                                "SKOK PIĘTRA Z",
+                                parts_job(&[(&st, AXIS_Z)], f.clone()),
+                                "O tyle rośnie stos z każdym kolejnym pojemnikiem (stopka chowa się w wardze)",
+                            );
+                        }
+                    }
+                    let rt = if self.built.corner_radius > 0.0 { format!("R {:.2}", self.built.corner_radius) } else { "ostre".into() };
+                    row("NAROŻNIKI", parts_job(&[(&rt, TEXT)], f.clone()), "Promień zaokrąglenia narożników zewnętrznych");
+                    let pct = s[0] * s[1] / (pr.bed_x * pr.bed_y) * 100.0;
+                    let per_bed = ((pr.bed_x / (s[0] + 5.0)).floor() * (pr.bed_y / (s[1] + 5.0)).floor())
+                        .max((pr.bed_x / (s[1] + 5.0)).floor() * (pr.bed_y / (s[0] + 5.0)).floor())
+                        as u32;
+                    let ft = format!("{pct:.0}% stołu, {per_bed} szt. na raz");
+                    row(
+                        "ZAJĘTOŚĆ STOŁU",
+                        parts_job(&[(&ft, TEXT)], f.clone()),
+                        "Część powierzchni stołu i ile sztuk zmieści się w jednym wydruku (odstęp 5 mm)",
+                    );
+                });
+            });
+
+            if let Some(m) = &self.built.bin {
+                section(ui, "W1", "WYMIARY WEWNĘTRZNE", |ui| {
+                    let (cw, cd) = m.compartment_size;
+                    ui.horizontal(|ui| {
+                        let (a, b) = (format!("{cw:.1}"), format!("{cd:.1}"));
+                        big_stat_parts(ui, "KOMORA X × Y", &[(&a, AXIS_X), ("×", TEXT_DIM), (&b, AXIS_Y)], "mm");
+                        big_stat_parts(ui, "GŁĘBOKOŚĆ Z", &[(&format!("{:.1}", m.inner_depth), AXIS_Z)], "mm");
+                    });
+                    ui.add_space(6.0);
+                    egui::Grid::new("inner").num_columns(2).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
+                        let f = mono(13.0);
+                        let mut row = |k: &str, v: egui::text::LayoutJob, hint: &str| {
+                            ui.label(axis_label(k)).on_hover_text(hint);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(v));
+                            ui.end_row();
+                        };
+                        let (kx, ky) = (m.compartments.0.to_string(), m.compartments.1.to_string());
+                        let kt = format!(" = {}", m.compartments.0 * m.compartments.1);
+                        row(
+                            "KOMORY X × Y",
+                            parts_job(&[(&kx, AXIS_X), (" × ", TEXT_DIM), (&ky, AXIS_Y), (&kt, TEXT)], f.clone()),
+                            "Liczba komór wzdłuż X i Y",
+                        );
+                        row(
+                            "WNĘTRZE CAŁE X × Y",
+                            xyz_job(&[m.inner_size.0, m.inner_size.1], f.clone()),
+                            "Światło między ściankami zewnętrznymi, bez przegródek",
+                        );
+                        if m.compartments.0 * m.compartments.1 > 1 {
+                            let full = m.divider_height + 0.01 >= m.inner_depth;
+                            let hz = format!("{:.1}", m.divider_height);
+                            row(
+                                "PRZEGRÓDKI Z",
+                                if full {
+                                    parts_job(&[("pełna wysokość", AXIS_Z)], f.clone())
+                                } else {
+                                    parts_job(&[(&hz, AXIS_Z), (" nad dnem", TEXT)], f.clone())
+                                },
+                                "Wysokość przegródek mierzona od wierzchu dna",
+                            );
+                        }
+                        let rtxt = if m.inner_radius > 0.0 { format!("R {:.2}", m.inner_radius) } else { "ostry".into() };
+                        row(
+                            "NAROŻNIK WEWN.",
+                            parts_job(&[(&rtxt, TEXT)], f.clone()),
+                            "Promień narożnika komory przy ściankach zewnętrznych",
+                        );
+                        if let Some((n, z)) = m.lip_narrowing {
+                            let (nt, zt) = (format!("−{n:.2}/str."), format!("{z:.1}"));
+                            row(
+                                "ZWĘŻENIE U GÓRY",
+                                parts_job(&[(&nt, TEXT), (" od ", TEXT_DIM), (&zt, AXIS_Z)], f.clone()),
+                                "Podparcie wargi zwęża otwór przy ściankach zewnętrznych (skos 45°) \
+                                 od podanej wysokości nad dnem. Rzecz szersza niż komora minus 2× zwężenie \
+                                 przejdzie tylko w środkowych komorach.",
+                            );
+                        }
+                        let (c1, c2) = (format!("~{:.0} ml", m.compartment_ml), format!("{:.0} ml", m.cavity_ml));
+                        row("POJEMNOŚĆ KOMORY", parts_job(&[(&c1, TEXT)], f.clone()), "Komora prostokątna × głębokość");
+                        row("POJEMNOŚĆ RAZEM", parts_job(&[(&c2, TEXT)], f.clone()), "Całe wnętrze minus przegródki, warga i zaokrąglenia");
+                    });
+                });
+            }
 
             section(ui, "R2", "KONTROLA FDM", |ui| {
                 let mut sorted: Vec<&Check> = self.checks.iter().collect();
@@ -794,21 +962,62 @@ impl StudioApp {
 
         // Wymiary na modelu.
         if self.show_dims {
-            let lbl = |p: [f32; 3], t: String, col: Color32| {
+            let lbl = |p: [f32; 3], job: egui::text::LayoutJob, border: Color32| {
                 if let Some(pos) = self.camera.project(p, rect)
                     && rect.contains(pos)
                 {
-                    let galley = painter.layout_no_wrap(t, mono(11.5), col);
+                    let galley = painter.layout_job(job);
                     let r = Align2::CENTER_CENTER.anchor_size(pos, galley.size()).expand2(vec2(5.0, 2.0));
                     painter.rect_filled(r, 1.0, Color32::from_rgba_unmultiplied(10, 10, 10, 215));
-                    painter.rect_stroke(r, 1.0, Stroke::new(1.0, col.gamma_multiply(0.6)), egui::StrokeKind::Inside);
-                    painter.galley(r.min + vec2(5.0, 2.0), galley, col);
+                    painter.rect_stroke(r, 1.0, Stroke::new(1.0, border.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+                    painter.galley(r.min + vec2(5.0, 2.0), galley, TEXT);
                 }
             };
+            let f = mono(11.5);
             let (hx, hy) = (s[0] / 2.0, s[1] / 2.0);
-            lbl([0.0, -hy - 4.0, 0.0], format!("X {:.1}", s[0]), AMBER);
-            lbl([-hx - 4.0, 0.0, 0.0], format!("Y {:.1}", s[1]), AMBER);
-            lbl([-hx - 2.0, -hy - 2.0, s[2] * 0.5], format!("Z {:.1}", s[2]), AMBER);
+            for (p, axis, v, col) in [
+                ([0.0, -hy - 4.0, 0.0], "X ", s[0], AXIS_X),
+                ([-hx - 4.0, 0.0, 0.0], "Y ", s[1], AXIS_Y),
+                ([-hx - 2.0, -hy - 2.0, s[2] * 0.5], "Z ", s[2], AXIS_Z),
+            ] {
+                lbl(p, parts_job(&[(axis, col), (&format!("{v:.1}"), col)], f.clone()), col);
+            }
+            if let Some(m) = &self.built.bin {
+                let (cw, cd) = m.compartment_size;
+                // Jedna tabliczka na środku dna: wymiar komory w każdym kierunku + liczba komór.
+                let (nx, ny) = m.compartments;
+                let lx = format!("x = {cw:>5.1} mm");
+                let ly = format!("\ny = {cd:>5.1} mm");
+                let lz = format!("\nz = {:>5.1} mm", m.inner_depth);
+                let (kx, ky) = (format!("   {nx} {}", komory(nx)), format!("   {ny} {}", komory(ny)));
+                let job = parts_job(
+                    &[
+                        ("KOMORA", TEXT_DIM),
+                        ("\n", TEXT_DIM),
+                        (&lx, AXIS_X),
+                        (&kx, TEXT),
+                        (&ly, AXIS_Y),
+                        (&ky, TEXT),
+                        (&lz, AXIS_Z),
+                        ("   głębokość", TEXT_DIM),
+                    ],
+                    f.clone(),
+                );
+                lbl([0.0, 0.0, m.floor_z + 0.5], job, STEEL_LIGHT);
+            }
+            // Litery osi na końcach znacznika w rogu stołu.
+            let (bx, by) = (self.project.printer.bed_x / 2.0, self.project.printer.bed_y / 2.0);
+            for (p, t, col) in [
+                ([-bx + 30.0, -by, 0.0], "X", AXIS_X),
+                ([-bx, -by + 30.0, 0.0], "Y", AXIS_Y),
+                ([-bx, -by, 30.0], "Z", AXIS_Z),
+            ] {
+                if let Some(pos) = self.camera.project(p, rect)
+                    && rect.contains(pos)
+                {
+                    painter.text(pos, Align2::CENTER_CENTER, t, mono(13.0), col);
+                }
+            }
         }
 
         // HUD.
@@ -961,7 +1170,7 @@ fn row_f32(
     suffix: &str,
     decimals: usize,
 ) {
-    let l = ui.label(dim(label));
+    let l = ui.label(axis_label(label));
     if !hint.is_empty() {
         l.on_hover_text(hint);
     }
@@ -977,12 +1186,35 @@ fn row_f32(
 }
 
 fn row_u32(ui: &mut egui::Ui, label: &str, hint: &str, v: &mut u32, range: RangeInclusive<u32>) {
-    ui.label(dim(label)).on_hover_text(hint);
+    ui.label(axis_label(label)).on_hover_text(hint);
     ui.add(egui::Slider::new(v, range));
     ui.end_row();
 }
 
-fn big_stat(ui: &mut egui::Ui, label: &str, v: &str, unit: &str, col: Color32) {
+/// Odmiana „komora” przez liczbę.
+fn komory(n: u32) -> &'static str {
+    match (n % 10, n % 100) {
+        _ if n == 1 => "komora",
+        (2..=4, r) if !(12..=14).contains(&r) => "komory",
+        _ => "komór",
+    }
+}
+
+/// Wartości X / Y / Z w kolorach osi, rozdzielone „×”.
+fn xyz_job(v: &[f32], font: egui::FontId) -> egui::text::LayoutJob {
+    let txt: Vec<String> = v.iter().map(|x| format!("{x:.1}")).collect();
+    let cols = [AXIS_X, AXIS_Y, AXIS_Z];
+    let mut parts: Vec<(&str, Color32)> = Vec::new();
+    for (i, t) in txt.iter().enumerate() {
+        if i > 0 {
+            parts.push((" × ", TEXT_DIM));
+        }
+        parts.push((t, cols[i]));
+    }
+    parts_job(&parts, font)
+}
+
+fn big_stat_parts(ui: &mut egui::Ui, label: &str, parts: &[(&str, Color32)], unit: &str) {
     egui::Frame::new()
         .fill(BG_DEEP)
         .stroke(Stroke::new(1.0, Color32::from_rgb(46, 50, 56)))
@@ -991,9 +1223,9 @@ fn big_stat(ui: &mut egui::Ui, label: &str, v: &str, unit: &str, col: Color32) {
             ui.set_min_width(112.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(dim(label));
+                ui.label(axis_label(label));
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(v).font(mono(22.0)).color(col).strong());
+                    ui.label(parts_job(parts, mono(22.0)));
                     if !unit.is_empty() {
                         ui.label(RichText::new(unit).font(mono(12.0)).color(TEXT_DIM));
                     }

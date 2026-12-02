@@ -21,6 +21,57 @@ pub const WARN: Color32 = Color32::from_rgb(255, 176, 0);
 pub const FAIL: Color32 = Color32::from_rgb(240, 70, 55);
 pub const CYAN: Color32 = Color32::from_rgb(80, 200, 230);
 
+/// Kolory kierunków — te same co osie na stole w podglądzie 3D.
+pub const AXIS_X: Color32 = Color32::from_rgb(245, 88, 72);
+pub const AXIS_Y: Color32 = Color32::from_rgb(96, 218, 96);
+pub const AXIS_Z: Color32 = Color32::from_rgb(86, 160, 250);
+
+pub fn axis_rgb(c: Color32) -> [f32; 3] {
+    [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0]
+}
+
+/// Tekst złożony z kolorowanych fragmentów.
+pub fn parts_job(parts: &[(&str, Color32)], font: FontId) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    for (t, c) in parts {
+        job.append(
+            t,
+            0.0,
+            egui::text::TextFormat {
+                font_id: font.clone(),
+                color: *c,
+                ..Default::default()
+            },
+        );
+    }
+    job
+}
+
+/// Etykieta parametru: samodzielne litery X / Y / Z dostają kolor swojej osi.
+pub fn axis_label(text: &str) -> egui::text::LayoutJob {
+    let chars: Vec<char> = text.chars().collect();
+    let mut parts: Vec<(String, Color32)> = Vec::new();
+    for (i, &ch) in chars.iter().enumerate() {
+        let alone = |k: Option<&char>| k.is_none_or(|c| !c.is_alphanumeric());
+        let col = match ch {
+            'X' | 'Y' | 'Z' if alone(i.checked_sub(1).and_then(|j| chars.get(j))) && alone(chars.get(i + 1)) => {
+                match ch {
+                    'X' => AXIS_X,
+                    'Y' => AXIS_Y,
+                    _ => AXIS_Z,
+                }
+            }
+            _ => TEXT_DIM,
+        };
+        match parts.last_mut() {
+            Some((s, c)) if *c == col => s.push(ch),
+            _ => parts.push((ch.to_string(), col)),
+        }
+    }
+    let refs: Vec<(&str, Color32)> = parts.iter().map(|(s, c)| (s.as_str(), *c)).collect();
+    parts_job(&refs, mono(11.0))
+}
+
 pub fn apply(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = BG_PANEL;

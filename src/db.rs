@@ -14,12 +14,14 @@ use crate::params::Project;
 pub const FILE_NAME: &str = "organizer_baza.csv";
 /// Kolumny opisowe na początku wiersza — do rozpoznania projektu w arkuszu.
 /// Przy wczytywaniu są tylko wyświetlane; projekt odtwarza się z kolumn parametrów.
-pub const SUMMARY: [&str; 9] = [
+pub const SUMMARY: [&str; 11] = [
     "modul",
+    "raster_mm",
     "wymiary_mm",
     "moduly",
     "komory",
     "komora_mm",
+    "pojemnosc_ml",
     "zaokraglenie_mm",
     "masa_g",
     "czas_druku",
@@ -271,8 +273,11 @@ mod tests {
         p.bin.units_x = 3;
         let sum = |m: &str| {
             let mut v = vec![String::new(); SUMMARY.len()];
-            v[0] = m.to_owned();
-            v[1] = "83.5 x 41.5 x 45.0".to_owned();
+            let at = |c: &str| SUMMARY.iter().position(|s| *s == c).unwrap();
+            v[at("modul")] = m.to_owned();
+            v[at("raster_mm")] = "42.0".to_owned();
+            v[at("wymiary_mm")] = "83.5 x 41.5 x 45.0".to_owned();
+            v[at("pojemnosc_ml")] = "95".to_owned();
             v
         };
         assert_eq!(append(&Project::default(), "Śrubki M3, szuflada 2", sum("pojemnik")).unwrap(), 1);
@@ -283,6 +288,7 @@ mod tests {
         assert_eq!(r[0].name, "Śrubki M3, szuflada 2");
         assert_eq!(r[1].name, "Wiertła \"HSS\"");
         assert_eq!(r[0].summary("wymiary_mm"), "83.5 x 41.5 x 45.0");
+        assert_eq!(r[0].summary("raster_mm"), "42.0");
         delete(1).unwrap();
         let r = load().unwrap();
         assert_eq!((r.len(), r[0].id), (1, 2));

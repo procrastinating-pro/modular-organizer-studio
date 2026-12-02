@@ -204,7 +204,10 @@ impl MeshBuilder {
 }
 
 /// Zamienia bryłę kolumnową w szczelną siatkę trójkątów. Zwraca też dokładną objętość (mm³).
-fn mesh_columns(solid: &dyn ColumnSolid, size_x: i64, size_y: i64) -> (Mesh, f64) {
+/// `corner_r` > 0: komórki w narożnych kwadratach r×r nie są łączone w większe prostokąty
+/// (zostaną potem wygięte przez `round_corners`, a wachlarz z wygiętego wielokąta mógłby
+/// się zawinąć i utworzyć zakładki).
+fn mesh_columns(solid: &dyn ColumnSolid, size_x: i64, size_y: i64, corner_r: i64) -> (Mesh, f64) {
     let xs = prep_axis(solid.breakpoints_x(), size_x);
     let ys = prep_axis(solid.breakpoints_y(), size_y);
     let nx = xs.len() - 1;
@@ -286,23 +289,36 @@ fn mesh_columns(solid: &dyn ColumnSolid, size_x: i64, size_y: i64) -> (Mesh, f64
             mask[(e.3 as usize - jmin) * bw + (e.2 as usize - imin)] = true;
         }
         let n = [0, 0, if up { 1 } else { -1 }];
+        // Komórka w narożnym kwadracie (zostanie wygięta) — emitowana pojedynczo.
+        let in_corner = |ii: usize, jj: usize| {
+            if corner_r <= 0 {
+                return false;
+            }
+            let (i, j) = (imin + ii, jmin + jj);
+            let cx = (xs[i] + xs[i + 1]) / 2;
+            let cy = (ys[j] + ys[j + 1]) / 2;
+            (cx < corner_r || cx > size_x - corner_r) && (cy < corner_r || cy > size_y - corner_r)
+        };
+        let mergeable = |ii: usize, jj: usize, mask: &[bool]| mask[jj * bw + ii] && !in_corner(ii, jj);
         for jj in 0..bh {
             for ii in 0..bw {
                 if !mask[jj * bw + ii] {
                     continue;
                 }
                 let mut i1 = ii;
-                while i1 + 1 < bw && mask[jj * bw + i1 + 1] {
-                    i1 += 1;
-                }
                 let mut j1 = jj;
-                'grow: while j1 + 1 < bh {
-                    for t in ii..=i1 {
-                        if !mask[(j1 + 1) * bw + t] {
-                            break 'grow;
-                        }
+                if !in_corner(ii, jj) {
+                    while i1 + 1 < bw && mergeable(i1 + 1, jj, &mask) {
+                        i1 += 1;
                     }
-                    j1 += 1;
+                    'grow: while j1 + 1 < bh {
+                        for t in ii..=i1 {
+                            if !mergeable(t, j1 + 1, &mask) {
+                                break 'grow;
+                            }
+                        }
+                        j1 += 1;
+                    }
                 }
                 for r in jj..=j1 {
                     for t in ii..=i1 {
@@ -325,8 +341,19 @@ fn mesh_columns(solid: &dyn ColumnSolid, size_x: i64, size_y: i64) -> (Mesh, f64
                     per.push([xs[i0], ys[j], z]);
                 }
                 if per.len() == 4 {
-                    mb.tri(per[0], per[1], per[2], n);
-                    mb.tri(per[0], per[2], per[3], n);
+                    // W narożu dzielimy wzdłuż przekątnej równoległej do linii |dx| = |dy|
+                    // (tam odwzorowanie zaokrąglenia ma załamanie) — inaczej po wygięciu
+                    // komórka leżąca na tej linii dałaby zdegenerowany, odwrócony trójkąt.
+                    let cx = (xs[i0] + xs[i1 + 1]) / 2;
+                    let cy = (ys[j0] + ys[j1 + 1]) / 2;
+                    let anti = corner_r > 0 && ((cx < corner_r) != (cy < corner_r));
+                    if anti {
+                        mb.tri(per[1], per[2], per[3], n);
+                        mb.tri(per[1], per[3], per[0], n);
+                    } else {
+                        mb.tri(per[0], per[1], per[2], n);
+                        mb.tri(per[0], per[2], per[3], n);
+                    }
                 } else {
                     // Środek liczony w µm z połówkami — przesuwamy o całe µm (siatka >= 2 µm).
                     let c = [
@@ -516,10 +543,30 @@ fn dividers(len: i64, t: i64, n: u32, dt: i64) -> (Vec<(i64, i64)>, u32, i64) {
 
 pub struct BinMetrics {
     pub compartments: (u32, u32),
+    /// Światło pojedynczej komory (szer. × gł.) w mm — mierzone między ściankami/przegródkami.
     pub compartment_size: (f32, f32),
     pub lip_top_width: Option<f32>,
     pub lip_base_width: Option<f32>,
+    /// Głębokość od wierzchu dna do górnej krawędzi ścianki (bez wargi).
     pub inner_depth: f32,
+    /// Całe wnętrze bez przegródek (mm).
+    pub inner_size: (f32, f32),
+    /// Wysokość przegródek nad dnem (mm).
+    pub divider_height: f32,
+    /// O ile warga zwęża otwór przy ściankach zewnętrznych (mm na stronę) i od jakiej
+    /// wysokości nad dnem zaczyna się zwężenie.
+    pub lip_narrowing: Option<(f32, f32)>,
+    /// Promień narożnika wewnętrznego (mm), 0 = ostry.
+    pub inner_radius: f32,
+    /// Środki komór (mm, współrzędne pojemnika) — do etykiet w podglądzie.
+    #[cfg_attr(not(test), allow(dead_code))] // sprawdzane w testach geometrii
+    pub compartment_centers: Vec<[f32; 2]>,
+    /// Wysokość wierzchu dna (mm) — do etykiet.
+    pub floor_z: f32,
+    /// Pojemność całego wnętrza (ml), z uwzględnieniem przegródek, wargi i zaokrągleń.
+    pub cavity_ml: f64,
+    /// Pojemność pojedynczej komory (ml, komora prostokątna).
+    pub compartment_ml: f64,
 }
 
 impl BinSolid {
@@ -562,12 +609,31 @@ impl BinSolid {
             (None, Vec::new())
         };
 
+        let r = um(sys.corner_radius).clamp(0, (w.min(d) / 2 - 500).min((u - c) / 2)).max(0);
+        let centers = |n: u32, cw: i64| -> Vec<f32> {
+            (0..n as i64).map(|k| mm(t + k * (cw + dt) + cw / 2)).collect()
+        };
+        let (ccx, ccy) = (centers(cx, cwx), centers(cy, cwy));
+        let depth = h - floor_top;
         let metrics = BinMetrics {
             compartments: (cx, cy),
             compartment_size: (mm(cwx), mm(cwy)),
             lip_top_width: lip.as_ref().map(|l| mm(*l.last().unwrap())),
             lip_base_width: lip.as_ref().map(|l| mm(l[0])),
-            inner_depth: mm(h - floor_top),
+            inner_depth: mm(depth),
+            inner_size: (mm(w - 2 * t), mm(d - 2 * t)),
+            divider_height: mm(div_top - floor_top),
+            lip_narrowing: support
+                .first()
+                .map(|&(_, _, z)| (mm(lip.as_ref().unwrap()[0] - t), mm(z - floor_top))),
+            inner_radius: mm((r - t).max(0)),
+            compartment_centers: ccy
+                .iter()
+                .flat_map(|&y| ccx.iter().map(move |&x| [x, y]))
+                .collect(),
+            floor_z: mm(floor_top),
+            cavity_ml: 0.0,
+            compartment_ml: cwx as f64 * cwy as f64 * depth as f64 * 1e-12,
         };
         (
             Self {
@@ -587,7 +653,7 @@ impl BinSolid {
                 div_top,
                 lip,
                 support,
-                r: um(sys.corner_radius).clamp(0, (w.min(d) / 2 - 500).min((u - c) / 2)).max(0),
+                r,
             },
             metrics,
         )
@@ -629,6 +695,34 @@ impl BinSolid {
             }
         }
         v
+    }
+
+    /// Objętość pustej przestrzeni wewnątrz (mm³) od wierzchu dna do górnej krawędzi
+    /// ścianki: odejmuje przegródki, podparcie wargi i zaokrąglone narożniki wewnętrzne.
+    fn cavity_mm3(&self) -> f64 {
+        let xs = prep_axis(self.breakpoints_x(), self.w);
+        let ys = prep_axis(self.breakpoints_y(), self.d);
+        let (lo, hi) = (self.floor_top, self.h);
+        let mut buf = Vec::new();
+        let mut vol = 0.0f64;
+        for j in 0..ys.len() - 1 {
+            let y = (ys[j] + ys[j + 1]) as f64 / 2.0;
+            for i in 0..xs.len() - 1 {
+                let x = (xs[i] + xs[i + 1]) as f64 / 2.0;
+                let e = x.min(self.w as f64 - x).min(y).min(self.d as f64 - y);
+                if e < self.t as f64 {
+                    continue;
+                }
+                buf.clear();
+                self.column(x, y, &mut buf);
+                normalize(&mut buf);
+                let solid: i64 = buf.iter().map(|&(a, b)| (b.min(hi) - a.max(lo)).max(0)).sum();
+                vol += ((xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j])) as f64 * (hi - lo - solid) as f64;
+            }
+        }
+        let ri = (self.r - self.t).max(0) as f64;
+        vol -= 4.0 * (1.0 - std::f64::consts::FRAC_PI_4) * ri * ri * (hi - lo) as f64;
+        vol * 1e-9
     }
 
     fn foot_bottom(&self, p: f64, units: i64) -> usize {
@@ -878,8 +972,9 @@ pub struct BuiltModel {
 pub fn build(p: &Project) -> BuiltModel {
     match p.module {
         ModuleKind::Bin => {
-            let (solid, metrics) = BinSolid::new(&p.system, &p.printer, &p.bin);
-            let (mut mesh, mut vol) = mesh_columns(&solid, solid.w, solid.d);
+            let (solid, mut metrics) = BinSolid::new(&p.system, &p.printer, &p.bin);
+            metrics.cavity_ml = solid.cavity_mm3() / 1000.0;
+            let (mut mesh, mut vol) = mesh_columns(&solid, solid.w, solid.d, solid.r);
             if solid.r > 0 {
                 round_corners(&mut mesh, mm(solid.w), mm(solid.d), mm(solid.r));
                 vol = mesh.signed_volume();
@@ -898,7 +993,7 @@ pub fn build(p: &Project) -> BuiltModel {
         ModuleKind::Baseplate => {
             let solid = BaseplateSolid::new(&p.system, &p.printer, &p.baseplate);
             let (sx, sy, sz) = solid.size();
-            let (mut mesh, mut vol) = mesh_columns(&solid, sx, sy);
+            let (mut mesh, mut vol) = mesh_columns(&solid, sx, sy, solid.r);
             if solid.r > 0 {
                 round_corners(&mut mesh, mm(sx), mm(sy), mm(solid.r));
                 vol = mesh.signed_volume();
@@ -920,7 +1015,7 @@ pub fn build(p: &Project) -> BuiltModel {
         }
         ModuleKind::Lid => {
             let solid = LidSolid::new(&p.system, &p.printer, &p.lid);
-            let (mut mesh, mut vol) = mesh_columns(&solid, solid.w, solid.d);
+            let (mut mesh, mut vol) = mesh_columns(&solid, solid.w, solid.d, solid.r);
             if solid.r > 0 {
                 round_corners(&mut mesh, mm(solid.w), mm(solid.d), mm(solid.r));
                 vol = mesh.signed_volume();
@@ -1108,6 +1203,75 @@ mod tests {
         let too_far = um(p.system.socket_clearance) + 100;
         assert!(collision(&lid, lid.base, &small(1, 1), (u, u), too_far).is_some());
         assert!(collision(&lower, lower.h, &small(1, 1), (0, 0), too_far).is_some());
+    }
+
+    #[test]
+    fn inner_dimensions_match_geometry() {
+        let mut p = Project::default();
+        p.bin.units_x = 3;
+        p.bin.units_y = 2;
+        p.bin.compartments_x = 4;
+        p.bin.compartments_y = 2;
+        let (solid, m) = BinSolid::new(&p.system, &p.printer, &p.bin);
+        let (cw, cd) = m.compartment_size;
+        // Komory + przegródki + ścianki = wymiar zewnętrzny (z dokładnością zaokrągleń µm).
+        let sum_x = 4.0 * cw + 3.0 * p.bin.divider + 2.0 * p.bin.wall;
+        assert!((sum_x - mm(solid.w)).abs() < 0.01, "{sum_x} vs {}", mm(solid.w));
+        // Komora jest naprawdę pusta na całej szerokości: sondujemy tuż przy jej krawędziach.
+        let mut b = Vec::new();
+        let z = solid.floor_top + 500;
+        for c in &m.compartment_centers {
+            for (dx, dy) in [(0.0, 0.0), (cw / 2.0 - 0.01, 0.0), (-cw / 2.0 + 0.01, 0.0), (0.0, cd / 2.0 - 0.01)] {
+                b.clear();
+                solid.column(((c[0] + dx) * 1000.0) as f64, ((c[1] + dy) * 1000.0) as f64, &mut b);
+                assert!(!b.iter().any(|&(lo, hi)| lo < z && z < hi), "materiał w komorze {c:?}");
+            }
+            // ...a 0.05 mm dalej jest już przegródka albo ścianka.
+            b.clear();
+            solid.column(((c[0] + cw / 2.0 + 0.05) * 1000.0) as f64, (c[1] * 1000.0) as f64, &mut b);
+            assert!(b.iter().any(|&(lo, hi)| lo < z && z < hi));
+        }
+        // Bez przegródek, wargi i zaokrągleń pojemność = szer. × gł. × wys. wnętrza.
+        p.bin.compartments_x = 1;
+        p.bin.compartments_y = 1;
+        p.bin.stacking_lip = false;
+        p.system.corner_radius = 0.0;
+        let (solid, m) = BinSolid::new(&p.system, &p.printer, &p.bin);
+        let expect = m.inner_size.0 as f64 * m.inner_size.1 as f64 * m.inner_depth as f64 / 1000.0;
+        assert!((solid.cavity_mm3() / 1000.0 - expect).abs() < 0.01);
+    }
+
+    /// Zaokrąglanie nie może odwrócić żadnego trójkąta (zakładki = „sufit” nad wnętrzem).
+    fn assert_no_flips(solid: &dyn ColumnSolid, w: i64, d: i64, r: i64, what: &str) {
+        let (mut mesh, _) = mesh_columns(solid, w, d, r);
+        let before = mesh.clone();
+        round_corners(&mut mesh, mm(w), mm(d), mm(r));
+        let mut flips = 0;
+        for (a, b) in before.tris.iter().zip(&mesh.tris) {
+            let (na, nb) = (Mesh::normal(a), Mesh::normal(b));
+            if na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2] < 0.5 {
+                flips += 1;
+            }
+        }
+        assert_eq!(flips, 0, "{what}: {flips} odwróconych trójkątów po zaokrągleniu");
+    }
+
+    #[test]
+    fn rounding_does_not_fold_triangles() {
+        let mut p = Project::default();
+        for lip in [false, true] {
+            for r in [1.0, 4.0, 10.0] {
+                p.bin.stacking_lip = lip;
+                p.system.corner_radius = r;
+                let (s, _) = BinSolid::new(&p.system, &p.printer, &p.bin);
+                assert_no_flips(&s, s.w, s.d, s.r, &format!("pojemnik warga={lip} R={r}"));
+                let l = LidSolid::new(&p.system, &p.printer, &p.lid);
+                assert_no_flips(&l, l.w, l.d, l.r, &format!("pokrywa R={r}"));
+                let b = BaseplateSolid::new(&p.system, &p.printer, &p.baseplate);
+                let (sx, sy, _) = b.size();
+                assert_no_flips(&b, sx, sy, b.r, &format!("płyta R={r}"));
+            }
+        }
     }
 
     #[test]

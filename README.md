@@ -43,6 +43,29 @@ PETG 0,30, TPU 0,35 mm).
 - Eksport do binarnego STL (mm, Z w górę). Siatka jest zawsze szczelna (manifold), również
   z zaokrągleniem, co sprawdzają testy (`cargo test`).
 
+## Wymiary zewnętrzne
+
+Sekcja **Z1 WYMIARY ZEWNĘTRZNE** pokazuje w dużych okienkach obrys X × Y i wysokość Z. Pod
+nimi są: liczba modułów, wysokość korpusu, wysokość wargi, skok piętra (o ile rośnie stos z
+każdym kolejnym pojemnikiem), promień narożników oraz zajętość stołu (procent powierzchni i
+ile sztuk zmieści się w jednym wydruku przy odstępie 5 mm).
+
+## Wymiary wewnętrzne
+
+Sekcja **W1 WYMIARY WEWNĘTRZNE** w raporcie pokazuje:
+- światło komory (X × Y) i głębokość od dna do krawędzi ścianki,
+- całe wnętrze bez przegródek, wysokość przegródek nad dnem i promień narożnika wewnętrznego,
+- zwężenie otworu u góry przez podparcie wargi (ile mm na stronę i od jakiej wysokości),
+- pojemność komory i całego wnętrza w ml.
+
+W podglądzie 3D (przycisk WYMIARY) na środku dna jest jedna tabliczka KOMORA. Wartości są
+jedna pod drugą: `x =` szerokość komory i liczba komór wzdłuż X, `y =` to samo wzdłuż Y,
+`z =` głębokość.
+
+Wszystkie wymiary są w kolorach kierunków, takich samych jak osie na stole w podglądzie:
+**X czerwony, Y zielony, Z (wysokość/głębokość) niebieski**. Dotyczy to tabliczki komory, wymiarów zewnętrznych, raportu i nazw parametrów (np. MODUŁY X). Pojemność
+trafia do bazy CSV jako kolumna `pojemnosc_ml`.
+
 ## Zaokrąglenie narożników
 
 Parametr **ZAOKRĄGLENIE** (sekcja S1) to promień zewnętrznych narożników pojemnika. Ścianki,
@@ -56,8 +79,9 @@ stopki. Wartość 0 daje ostre narożniki.
 nowy wiersz do pliku `organizer_baza.csv` w folderze, z którego uruchomiono program.
 Pierwsze kolumny służą do rozpoznania projektu:
 
-`id, nazwa, modul, wymiary_mm, moduly, komory, komora_mm, zaokraglenie_mm, masa_g, czas_druku, material, zapisano`
+`id, nazwa, modul, raster_mm, wymiary_mm, moduly, komory, komora_mm, pojemnosc_ml, zaokraglenie_mm, masa_g, czas_druku, material, zapisano`
 
 Za nimi są wszystkie parametry (np. `bin.wall`, `system.corner_radius`), z których projekt
-jest odtwarzany. **OTWÓRZ** pokazuje listę zapisów z nazwą i danymi rozpoznawczymi. Każdy
-zapis można wczytać albo usunąć. Brakujące kolumny dostają wartości domyślne.
+jest odtwarzany. **OTWÓRZ** pokazuje listę zapisów z nazwą, rasterem i danymi
+rozpoznawczymi. Raster jest podświetlony na pomarańczowo, gdy różni się od bieżącego projektu
+(takie elementy do siebie nie pasują). Każdy zapis można wczytać albo usunąć. Brakujące kolumny dostają wartości domyślne.
