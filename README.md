@@ -1,3 +1,4 @@
+![Modular Organizer Studio](docs/screenshot.png)
 # Modular Organizer Studio
 
 Parametryczny generator modułowych organizerów pod druk FDM 3D. Aplikacja desktopowa w Rust
